@@ -1,24 +1,63 @@
 "use client";
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Header from '@/components/header/Header';
 import CardAnimals from '@/components/card-animal/CardAnimals';
 import { Search } from 'lucide-react';
 import styles from './page.module.css';
 import { useRouter } from 'next/navigation';
-import animalsData from '@/data/animals.json';
+import { apiFetch, ApiError } from '@/lib/api';
+import { mapAnimal, STAFF_ROLES } from '@/lib/mappers';
+
+// Onglets : libellé affiché -> espèce stockée côté API
+const SPECIES_BY_TAB = { Chiens: "Chien", Chats: "Chat" };
 
 export default function Home() {
     const [searchTerm, setSearchTerm] = useState("");
     const [activeTab, setActiveTab] = useState("Tous");
+    const [animals, setAnimals] = useState([]);
+    const [user, setUser] = useState(null);
+    const [error, setError] = useState("");
+    const [loading, setLoading] = useState(true);
     const router = useRouter();
 
     const tabs = ["Tous", "Chiens", "Chats"];
 
-    const filteredAnimals = animalsData.filter(animal => {
+    useEffect(() => {
+        let cancelled = false;
+
+        async function load() {
+            try {
+                const { user: me } = await apiFetch("/auth/me");
+                if (!STAFF_ROLES.includes(me.role)) {
+                    router.replace("/login");
+                    return;
+                }
+                const list = await apiFetch("/animals");
+                if (!cancelled) {
+                    setUser(me);
+                    setAnimals(list.map(mapAnimal));
+                }
+            } catch (err) {
+                if (cancelled) return;
+                if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+                    router.replace("/login");
+                } else {
+                    setError("Impossible de charger les animaux.");
+                }
+            } finally {
+                if (!cancelled) setLoading(false);
+            }
+        }
+
+        load();
+        return () => { cancelled = true; };
+    }, [router]);
+
+    const filteredAnimals = animals.filter(animal => {
         const matchesSearch = animal.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
             animal.owner.toLowerCase().includes(searchTerm.toLowerCase());
-        const matchesTab = activeTab === "Tous" || animal.species === activeTab;
+        const matchesTab = activeTab === "Tous" || animal.species === SPECIES_BY_TAB[activeTab];
         return matchesSearch && matchesTab;
     });
 
@@ -33,7 +72,7 @@ export default function Home() {
             <div className={styles.contentPadding}>
                 <div className={`${styles.animalsListHeader} animate-fade-in`}>
                     <div className={styles.animalsListTitle}>
-                        Bonjour, Dr. Stone !
+                        {user ? `Bonjour, ${user.first_name} !` : "Bonjour !"}
                     </div>
                     <div className={styles.searchContainer}>
                         <Search className={styles.searchIcon} />
@@ -60,7 +99,9 @@ export default function Home() {
                 </div>
 
                 <div className={styles.animalsList}>
-                    {filteredAnimals.map((animal) => (
+                    {loading && <p>Chargement...</p>}
+                    {error && <p>{error}</p>}
+                    {!loading && !error && filteredAnimals.map((animal) => (
                         <CardAnimals
                             key={animal.id}
                             animal={animal}
