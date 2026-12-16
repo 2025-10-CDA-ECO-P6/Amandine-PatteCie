@@ -1,22 +1,65 @@
 "use client";
 
+import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Header from '@/components/header/Header';
 import { Syringe, Calendar, User } from 'lucide-react';
 import styles from './page.module.css';
-import animalsData from '@/data/animals.json';
+import { apiFetch, ApiError } from '@/lib/api';
+import { mapAnimal, STAFF_ROLES } from '@/lib/mappers';
 
 export default function AnimalHealthPage() {
     const params = useParams();
     const router = useRouter();
-    const animal = animalsData.find(a => a.id === parseInt(params.id));
+    const [animal, setAnimal] = useState(null);
+    const [loading, setLoading] = useState(true);
+    const [notFound, setNotFound] = useState(false);
+    const [loadError, setLoadError] = useState(false);
+
+    useEffect(() => {
+        let cancelled = false;
+
+        async function load() {
+            try {
+                const { user: me } = await apiFetch("/auth/me");
+                if (!STAFF_ROLES.includes(me.role)) {
+                    router.replace("/login");
+                    return;
+                }
+                const data = await apiFetch(`/animals/${params.id}`);
+                if (!cancelled) setAnimal(mapAnimal(data));
+            } catch (err) {
+                if (cancelled) return;
+                if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+                    router.replace("/login");
+                } else if (err instanceof ApiError && err.status === 404) {
+                    setNotFound(true);
+                } else {
+                    setLoadError(true);
+                }
+            } finally {
+                if (!cancelled) setLoading(false);
+            }
+        }
+
+        load();
+        return () => { cancelled = true; };
+    }, [params.id, router]);
+
+    if (loading) {
+        return (
+            <div className={styles.healthPageContainer}>
+                <Header title="Chargement..." onBack={() => router.push('/')} />
+            </div>
+        );
+    }
 
     if (!animal) {
         return (
             <div className={styles.healthPageContainer}>
                 <Header title="Animal non trouvé" onBack={() => router.push('/')} />
                 <div className={styles.healthContentPadding}>
-                    <p>Aucun animal trouvé avec cet identifiant.</p>
+                    <p>{loadError ? "Impossible de charger l'animal." : "Aucun animal trouvé avec cet identifiant."}</p>
                 </div>
             </div>
         );
